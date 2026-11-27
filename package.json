@@ -11,6 +11,7 @@
     "lint": "eslint .",
     "test": "node --test",
     "preview": "vite preview",
+    "codigo": "node scripts/codigo.js",
     "resumen": "node scripts/resumen.js"
   },
   "dependencies": {
