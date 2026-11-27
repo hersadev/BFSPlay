@@ -1,0 +1,140 @@
+import { create } from 'zustand';
+import { persist, createJSONStorage } from 'zustand/middleware';
+import { today } from '../utils/dates';
+import { review } from '../engine/repaso/srs.js';
+import { nextRepaso } from '../engine/repaso/falladas.js';
+import { EMPTY_ROAD, passStage, failStage } from '../engine/road.js';
+
+// Todo el progreso vive en el navegador (localStorage), sin backend:
+//   lessons:  { [temaId | 'test-B1'…]: { done, at } } fichas del temario y
+//             tests por bloque superados
+//   answers:  { [questionId]: { ok, ko, last: 'ok' | 'ko', at, box, due } }
+//             (box y due: repaso espaciado de las falladas, ver
+//             engine/repaso/falladas.js)
+//   attempts: últimos simulacros hechos
+//   settings: penalización por error, preguntas y duración del simulacro y
+//             fecha del examen (examDate, AAAA-MM-DD o null; ver engine/plan.js)
+//   badges:   { [logroId]: fecha en que se ganó }
+//   streak:   aciertos seguidos en el banco { current, best }
+//   days:     días (AAAA-MM-DD, hora local) en los que se ha estudiado
+//   cards:    repaso espaciado de las tarjetas { [id]: { box, due, ok, ko } }
+//   road:     el camino seguro del Road { cleared, fails } (ver engine/road.js)
+//   roadLoco: el camino alocado del Road, con la misma forma
+//   welcomed: si ya se ha visto (y cerrado) el panel de bienvenida
+//   sesion:   la última sesión del día terminada { day, ok, total } (ver
+//             engine/sesion.js)
+//   lastBackup: cuándo se exportó la última copia de seguridad (ms) o null
+//   enCurso:  el simulacro que se está haciendo, para retomarlo (ver
+//             engine/enCurso.js); null si no hay ninguno
+//   drills:   ejercicios de Practica resueltos { [tipo]: aciertos }
+// El formato real del examen de la oposición no viene en el temario: la
+// penalización, el número de preguntas y el tiempo son ajustables.
+export const DEFAULT_SETTINGS = { penalty: 1 / 3, simulacroN: 50, simulacroMin: 60, examDate: null };
+
+// localStorage puede no existir o lanzar (modo privado, almacenamiento
+// bloqueado): en ese caso la app funciona igual, solo que sin guardar.
+const safeStorage = createJSONStorage(() => {
+  try {
+    const k = '__bfsplay_test__';
+    localStorage.setItem(k, '1');
+    localStorage.removeItem(k);
+    return localStorage;
+  } catch (_) {
+    const mem = new Map();
+    return { getItem: (k) => mem.get(k) ?? null, setItem: (k, v) => mem.set(k, v), removeItem: (k) => mem.delete(k) };
+  }
+});
+
+// Marca hoy como día de estudio (sin duplicados; se guardan los últimos 400).
+const withToday = (days) => (days.includes(today()) ? days : [...days, today()].slice(-400));
+
+const EMPTY = {
+  lessons: {},
+  answers: {},
+  attempts: [],
+  settings: DEFAULT_SETTINGS,
+  badges: {},
+  streak: { current: 0, best: 0 },
+  days: [],
+  cards: {},
+  road: EMPTY_ROAD,
+  roadLoco: EMPTY_ROAD,
+  welcomed: false,
+  sesion: null,
+  enCurso: null,
+  lastBackup: null,
+  drills: {},
+};
+
+export const VERSION = 1;
+
+// Lo que falte (partes nuevas del progreso) toma el valor inicial. También
+// se usa al importar una copia de seguridad (utils/backup.js).
+export function migrateState(state, _version) {
+  return { ...EMPTY, ...state, settings: { ...DEFAULT_SETTINGS, ...state?.settings } };
+}
+
+export const useProgress = create(
+  persist(
+    (set) => ({
+      ...EMPTY,
+
+      completeLesson: (id) =>
+        set((s) => ({
+          lessons: { ...s.lessons, [id]: { ...s.lessons[id], done: true, at: Date.now() } },
+          days: withToday(s.days),
+        })),
+
+      recordAnswer: (qid, ok) =>
+        set((s) => {
+          const prev = s.answers[qid] ?? { ok: 0, ko: 0 };
+          const current = ok ? s.streak.current + 1 : 0;
+          const { box, due } = nextRepaso(s.answers[qid], ok, today());
+          return {
+            answers: {
+              ...s.answers,
+              [qid]: { ok: prev.ok + (ok ? 1 : 0), ko: prev.ko + (ok ? 0 : 1), last: ok ? 'ok' : 'ko', at: Date.now(), box, due },
+            },
+            streak: { current, best: Math.max(s.streak.best, current) },
+            days: withToday(s.days),
+          };
+        }),
+
+      solveDrill: (kind) => set((s) => ({ drills: { ...s.drills, [kind]: (s.drills?.[kind] ?? 0) + 1 }, days: withToday(s.days) })),
+
+      reviewCard: (id, ok) =>
+        set((s) => ({ cards: { ...s.cards, [id]: review(s.cards[id], ok, today()) }, days: withToday(s.days) })),
+
+      addAttempt: (attempt) => set((s) => ({ attempts: [attempt, ...s.attempts].slice(0, 100), days: withToday(s.days) })),
+
+      grantBadges: (ids) =>
+        set((s) => ({ badges: { ...s.badges, ...Object.fromEntries(ids.map((id) => [id, Date.now()])) } })),
+
+      updateSettings: (patch) => set((s) => ({ settings: { ...s.settings, ...patch } })),
+
+      // stages: los tramos (buildRoad); solo cuenta el tramo actual. key:
+      // 'road' (camino seguro) o 'roadLoco' (camino alocado).
+      roadPass: (stages, id, key = 'road') => set((s) => ({ [key]: passStage(s[key], stages, id), days: withToday(s.days) })),
+      roadFail: (stages, id, key = 'road') => set((s) => ({ [key]: failStage(s[key], stages, id), days: withToday(s.days) })),
+
+      markWelcomed: () => set({ welcomed: true }),
+
+      saveEnCurso: (enCurso) => set({ enCurso }),
+      clearEnCurso: () => set({ enCurso: null }),
+
+      // Sustituye todo el progreso por el de una copia ya validada.
+      importState: (state, version) => set((s) => ({ ...migrateState(state, version), enCurso: null, lastBackup: s.lastBackup })),
+      markBackup: () => set({ lastBackup: Date.now() }),
+
+      finishSesion: (ok, total) => set((s) => ({ sesion: { day: today(), ok, total }, days: withToday(s.days) })),
+
+      reset: () => set(EMPTY),
+    }),
+    {
+      name: 'bfsplay:progress',
+      version: VERSION,
+      storage: safeStorage,
+      migrate: migrateState,
+    },
+  ),
+);
