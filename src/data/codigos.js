@@ -13,7 +13,7 @@
 export const CANAL_AVISOS = 'bfsplay-6491a41c0ec2f0ed';
 
 export const CODIGOS = [
-  { hash: 'b5743cf0701e2c5fde21842e60104a22c149e48b1b938858fb6dfeda4aa9c116', iv: '38fc3259', nombre: '06a2185f8de011e54cdb' },
+  { hash: 'b5743cf0701e2c5fde21842e60104a22c149e48b1b938858fb6dfeda4aa9c116', iv: '379bec25', nombre: '559fce4e' },
   { hash: '442c990b892e9495fadb6ca1a6a71198e3571b0e0045fa8721c50c342b67c3a0', iv: 'c2c04f76', nombre: 'a0204d07f0ddcee9910d' },
   { hash: 'b349a8cb3662d49d20d9173b08a3c3e8c2e0f99d98dd9b91f453cba656091ace', iv: '32cb07be', nombre: 'a78907d4f7214b1dad65' },
   { hash: 'e4e0a0db52f7aa99ed4e08d3652f50868c3d35b3dc664ed6f055d6869f1da17c', iv: '04b600ef', nombre: '5b7e5b30640cc20d3b2e' },
